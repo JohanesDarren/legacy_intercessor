@@ -95,7 +95,7 @@ func Load() (*Config, error) {
 		SentryDSN:            env("SENTRY_DSN", ""),
 		LogLevel:             env("LOG_LEVEL", "info"),
 		SeedDemoUsers:        envBool("SEED_DEMO_USERS", false),
-		DefaultUserPassword:  env("DEFAULT_USER_PASSWORD", "LegacyIntercessor#2026"),
+		DefaultUserPassword:  env("DEFAULT_USER_PASSWORD", ""),
 		FrontendDistDir:      env("FRONTEND_DIST_DIR", ""),
 		DisableRateLimit:     envBool("DISABLE_RATE_LIMIT", false),
 		MaxExportConcurrency: envInt("MAX_EXPORT_CONCURRENCY", 1),
@@ -116,6 +116,12 @@ func Load() (*Config, error) {
 
 func (c *Config) validate() error {
 	if c.Env == "production" {
+		if c.SeedDemoUsers {
+			return fmt.Errorf("config: SEED_DEMO_USERS must be false in production")
+		}
+		if c.DefaultUserPassword == "LegacyIntercessor#2026" {
+			return fmt.Errorf("config: replace the old public sample password before production startup")
+		}
 		if c.JWTAccessSecret == "" || c.JWTRefreshSecret == "" {
 			return fmt.Errorf("config: JWT_ACCESS_SECRET and JWT_REFRESH_SECRET are required in production")
 		}

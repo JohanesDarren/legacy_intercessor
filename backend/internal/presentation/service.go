@@ -69,6 +69,49 @@ func NewService(pool *pgxpool.Pool, renderer *Renderer, store storage.Store, bui
 	}
 }
 
+// RecoverInterruptedExports makes jobs from a stopped API retryable on boot.
+// Rendering runs in this process, so no queued or running job can survive it.
+func (s *Service) RecoverInterruptedExports(ctx context.Context) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	result, err := tx.Exec(ctx, `
+		UPDATE presentation_exports
+		SET status = 'failed', error_message = 'Export interrupted by server restart. Please retry.'
+		WHERE status IN ('queued', 'running')
+	`)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE presentations p SET status = 'exported', updated_at = now()
+		WHERE p.status = 'ready' AND EXISTS (
+			SELECT 1 FROM presentation_exports e
+			WHERE e.presentation_id = p.id AND e.status = 'done'
+		)
+	`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE presentations p SET status = 'draft', updated_at = now()
+		WHERE p.status = 'ready' AND NOT EXISTS (
+			SELECT 1 FROM presentation_exports e
+			WHERE e.presentation_id = p.id AND e.status IN ('queued', 'running', 'done')
+		)
+	`); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if result.RowsAffected() > 0 {
+		s.log.Warn("interrupted exports marked for retry", slog.Int64("count", result.RowsAffected()))
+	}
+	return nil
+}
+
 // BuildInput requests a new presentation set.
 type BuildInput struct {
 	ServiceID string `json:"service_id"`
@@ -222,10 +265,13 @@ func (s *Service) Get(ctx context.Context, id string) (*Presentation, error) {
 }
 
 // List returns presentations for a service, newest version first.
-func (s *Service) List(ctx context.Context, serviceID, kind string) ([]Presentation, error) {
+func (s *Service) List(ctx context.Context, serviceID, kind string, exportedOnly bool) ([]Presentation, error) {
 	q := `SELECT id, service_id, kind, version, status, slides, created_at, updated_at, created_by
 	      FROM presentations WHERE deleted_at IS NULL`
 	args := []any{}
+	if exportedOnly {
+		q += " AND status = 'exported'"
+	}
 	if serviceID != "" {
 		args = append(args, serviceID)
 		q += fmt.Sprintf(" AND service_id = $%d", len(args))
@@ -278,11 +324,15 @@ func (s *Service) Update(ctx context.Context, id string, in UpdateInput, actorID
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
-	if _, err := s.pool.Exec(ctx, `
+	result, err := s.pool.Exec(ctx, `
 		UPDATE presentations SET slides = $2, updated_by = $3, updated_at = now()
-		WHERE id = $1 AND deleted_at IS NULL
-	`, id, raw, actorID); err != nil {
+		WHERE id = $1 AND deleted_at IS NULL AND status = 'draft'
+	`, id, raw, actorID)
+	if err != nil {
 		return nil, apperr.Internal(err)
+	}
+	if result.RowsAffected() == 0 {
+		return nil, apperr.Conflict("This presentation is exported or exporting. Build a new version to edit slides.")
 	}
 	s.audit.Record(ctx, audit.Entry{
 		ActorID: actorID, Action: "presentation.update", Entity: "presentations", EntityID: id,
@@ -340,13 +390,46 @@ func (s *Service) StartExport(ctx context.Context, presentationID, format, actor
 		return nil, err
 	}
 
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	defer tx.Rollback(ctx)
+	var updatedAt time.Time
+	if err := tx.QueryRow(ctx, `
+		SELECT updated_at FROM presentations WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
+	`, presentationID).Scan(&updatedAt); err != nil {
+		return nil, apperr.Internal(err)
+	}
+	if !updatedAt.Equal(p.UpdatedAt) {
+		return nil, apperr.Conflict("Presentation changed during export preparation. Review it and retry.")
+	}
+	var active bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM presentation_exports
+		WHERE presentation_id = $1 AND status IN ('queued', 'running'))
+	`, presentationID).Scan(&active); err != nil {
+		return nil, apperr.Internal(err)
+	}
+	if active {
+		return nil, apperr.Conflict("An export is already running for this presentation.")
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE presentations SET status = 'ready', updated_at = now()
+		WHERE id = $1 AND status = 'draft'
+	`, presentationID); err != nil {
+		return nil, apperr.Internal(err)
+	}
 	var id string
-	err = s.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO presentation_exports (presentation_id, format, status, created_by)
 		VALUES ($1, $2, 'queued', $3)
 		RETURNING id
 	`, presentationID, format, actorID).Scan(&id)
 	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return nil, apperr.Internal(err)
 	}
 
@@ -362,8 +445,15 @@ func (s *Service) runExport(ctx context.Context, exportID string, p *Presentatio
 	defer func() { <-s.exportSem }()
 
 	started := time.Now()
-	if _, err := s.pool.Exec(ctx, `UPDATE presentation_exports SET status = 'running' WHERE id = $1`, exportID); err != nil {
+	startedJob, err := s.pool.Exec(ctx, `
+		UPDATE presentation_exports SET status = 'running'
+		WHERE id = $1 AND status = 'queued'
+	`, exportID)
+	if err != nil {
 		s.log.Error("export status update failed", slog.String("export_id", exportID), slog.Any("error", err))
+		return
+	}
+	if startedJob.RowsAffected() == 0 {
 		return
 	}
 
@@ -379,8 +469,16 @@ func (s *Service) runExport(ctx context.Context, exportID string, p *Presentatio
 		}
 		// Technical message only, never slide text (PRD 6.3).
 		_, _ = s.pool.Exec(ctx, `
-			UPDATE presentation_exports SET status = 'failed', error_message = $2 WHERE id = $1
+			UPDATE presentation_exports SET status = 'failed', error_message = $2
+			WHERE id = $1 AND status = 'running'
 		`, exportID, msg)
+		_, _ = s.pool.Exec(ctx, `
+			UPDATE presentations p SET status = 'draft', updated_at = now()
+			WHERE p.id = $1 AND p.status = 'ready' AND NOT EXISTS (
+				SELECT 1 FROM presentation_exports e
+				WHERE e.presentation_id = p.id AND e.status IN ('queued', 'running', 'done')
+			)
+		`, p.ID)
 		s.log.Error("export failed",
 			slog.String("export_id", exportID),
 			slog.String("format", format),
@@ -424,16 +522,32 @@ func (s *Service) runExport(ctx context.Context, exportID string, p *Presentatio
 		return
 	}
 
-	if _, err := s.pool.Exec(ctx, `
-		UPDATE presentation_exports SET status = 'done', storage_key = $2 WHERE id = $1
-	`, exportID, key); err != nil {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
 		s.log.Error("export finalise failed", slog.String("export_id", exportID), slog.Any("error", err))
 		return
 	}
-	if _, err := s.pool.Exec(ctx, `
+	defer tx.Rollback(ctx)
+	finalisedJob, err := tx.Exec(ctx, `
+		UPDATE presentation_exports SET status = 'done', storage_key = $2
+		WHERE id = $1 AND status = 'running'
+	`, exportID, key)
+	if err != nil {
+		s.log.Error("export finalise failed", slog.String("export_id", exportID), slog.Any("error", err))
+		return
+	}
+	if finalisedJob.RowsAffected() == 0 {
+		return
+	}
+	if _, err := tx.Exec(ctx, `
 		UPDATE presentations SET status = 'exported', updated_at = now() WHERE id = $1
 	`, p.ID); err != nil {
-		s.log.Warn("presentation status update failed", slog.String("presentation_id", p.ID), slog.Any("error", err))
+		s.log.Error("export finalise failed", slog.String("export_id", exportID), slog.Any("error", err))
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		s.log.Error("export finalise failed", slog.String("export_id", exportID), slog.Any("error", err))
+		return
 	}
 
 	s.log.Info("export completed",

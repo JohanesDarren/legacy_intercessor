@@ -243,6 +243,7 @@ export default {
     statusDraft: 'Draf',
     statusReady: 'Siap',
     statusExported: 'Sudah diekspor',
+    exportedLocked: 'Buat versi baru untuk mengubah slide ini.',
     preview: 'Pratinjau',
     reorder: 'Ubah urutan',
     removeSlide: 'Hapus slide',

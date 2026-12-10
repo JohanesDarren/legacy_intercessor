@@ -303,7 +303,7 @@ onMounted(async () => {
 
 .from-followup {
   background: rgba(229, 173, 56, 0.13);
-  border-left: 3px solid $identity-gold;
+  border: 1px solid $identity-gold;
   border-radius: 9px;
   color: rgba(0, 0, 0, 0.75);
 }

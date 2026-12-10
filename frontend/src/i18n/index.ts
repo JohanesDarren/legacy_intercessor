@@ -7,10 +7,12 @@ import en from './en-US'
  * available from Settings. Every user-visible string comes from these files.
  */
 const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('li.locale') : null
+const initialLocale = stored === 'en-US' ? 'en-US' : 'id-ID'
+if (typeof document !== 'undefined') document.documentElement.lang = initialLocale.slice(0, 2)
 
 export const i18n = createI18n({
   legacy: false,
-  locale: stored || 'id-ID',
+  locale: initialLocale,
   fallbackLocale: 'en-US',
   messages: { 'id-ID': id, 'en-US': en },
 })
@@ -18,7 +20,7 @@ export const i18n = createI18n({
 export function setLocale(locale: string) {
   i18n.global.locale.value = locale as 'id-ID' | 'en-US'
   localStorage.setItem('li.locale', locale)
-  document.documentElement.setAttribute('lang', locale)
+  document.documentElement.setAttribute('lang', locale.slice(0, 2))
 }
 
 export default i18n

@@ -428,7 +428,7 @@ export const api = {
   async waitForExport(
     presentationId: string,
     exportId: string,
-    onTick?: (e: Export) => void,
+    onTick?: (_e: Export) => void,
     maxSeconds = 60,
   ): Promise<Export> {
     const deadline = Date.now() + maxSeconds * 1000

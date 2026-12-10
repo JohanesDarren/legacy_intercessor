@@ -22,9 +22,7 @@ ON CONFLICT (kind, name) DO NOTHING;
 -- ----------------------------------------------------------------
 -- Users are seeded by the API on first boot (see internal/users/seed.go)
 -- so that passwords are hashed with bcrypt cost 12 from the environment.
--- Default accounts (development only, see .env.example):
---   admin@legacy.sukawarna.id      / LegacyIntercessor#2026
---   intercessor1..4@legacy...      / LegacyIntercessor#2026
+-- Development demo accounts use the operator-supplied DEFAULT_USER_PASSWORD.
 -- ----------------------------------------------------------------
 
 -- Next four Saturday 17:00 WIB services, only when none exist yet.

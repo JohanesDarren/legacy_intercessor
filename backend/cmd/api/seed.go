@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -47,6 +48,9 @@ func seedUsers(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config, log 
 
 	if len(accounts) == 0 {
 		return nil
+	}
+	if len([]rune(cfg.DefaultUserPassword)) < 10 || cfg.DefaultUserPassword == "LegacyIntercessor#2026" {
+		return fmt.Errorf("seeding accounts requires a unique DEFAULT_USER_PASSWORD of at least 10 characters")
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(cfg.DefaultUserPassword), cfg.BcryptCost)

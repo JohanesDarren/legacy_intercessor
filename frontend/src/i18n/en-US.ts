@@ -243,6 +243,7 @@ export default {
     statusDraft: 'Draft',
     statusReady: 'Ready',
     statusExported: 'Exported',
+    exportedLocked: 'Build a new version to edit these slides.',
     preview: 'Preview',
     reorder: 'Reorder',
     removeSlide: 'Remove slide',

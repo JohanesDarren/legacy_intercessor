@@ -122,6 +122,9 @@ func run() error {
 	}
 	presSvc := presentation.NewService(pool, renderer, store, builder, auditLog, log,
 		cfg.ExportBaseURL, cfg.MaxExportConcurrency)
+	if err := presSvc.RecoverInterruptedExports(ctx); err != nil {
+		return err
+	}
 
 	dashSvc := dashboard.NewService(pool, serviceRepo, boothRepo)
 

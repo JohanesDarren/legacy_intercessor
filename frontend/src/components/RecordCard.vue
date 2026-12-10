@@ -3,7 +3,11 @@
     flat
     class="li-card li-card--tap q-mb-sm"
     :class="cardClass"
+    role="button"
+    tabindex="0"
     @click="$emit('click')"
+    @keydown.enter="$emit('click')"
+    @keydown.space.prevent="$emit('click')"
   >
     <q-card-section class="q-pa-md">
       <div class="row items-start no-wrap">

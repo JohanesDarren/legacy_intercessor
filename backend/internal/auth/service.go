@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 
@@ -38,12 +39,12 @@ type User struct {
 
 // Service implements authentication, invite handling and token rotation.
 type Service struct {
-	pool      *pgxpool.Pool
-	tokens    *TokenIssuer
+	pool       *pgxpool.Pool
+	tokens     *TokenIssuer
 	refreshTTL time.Duration
 	bcryptCost int
 	inviteTTL  time.Duration
-	log       *slog.Logger
+	log        *slog.Logger
 }
 
 // NewService wires the auth service.
@@ -73,21 +74,20 @@ func (s *Service) Login(ctx context.Context, email, password, ip string) (*Token
 	email = strings.ToLower(strings.TrimSpace(email))
 
 	var (
-		id           string
-		fullName     string
-		role         string
-		hash         *string
-		isActive     bool
-		failedLogins int
-		lockedUntil  *time.Time
-		privacyAck   *time.Time
-		lastLogin    *time.Time
+		id          string
+		fullName    string
+		role        string
+		hash        *string
+		isActive    bool
+		lockedUntil *time.Time
+		privacyAck  *time.Time
+		lastLogin   *time.Time
 	)
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, full_name, email, role, password_hash, is_active,
-		       failed_logins, locked_until, privacy_ack_at, last_login_at
+		       locked_until, privacy_ack_at, last_login_at
 		FROM users WHERE email = $1 AND deleted_at IS NULL
-	`, email).Scan(&id, &fullName, &email, &role, &hash, &isActive, &failedLogins, &lockedUntil, &privacyAck, &lastLogin)
+	`, email).Scan(&id, &fullName, &email, &role, &hash, &isActive, &lockedUntil, &privacyAck, &lastLogin)
 
 	if errors.Is(err, pgx.ErrNoRows) {
 		s.log.Info("login failed", slog.String("result", "unknown_email"), slog.String("ip", ip))
@@ -109,7 +109,9 @@ func (s *Service) Login(ctx context.Context, email, password, ip string) (*Token
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(*hash), []byte(password)); err != nil {
-		s.registerFailure(ctx, id, failedLogins)
+		if err := s.registerFailure(ctx, id); err != nil {
+			return nil, apperr.Internal(err)
+		}
 		s.log.Info("login failed", slog.String("user_id", id), slog.String("result", "bad_password"), slog.String("ip", ip))
 		return nil, apperr.InvalidCredentials()
 	}
@@ -137,26 +139,42 @@ func (s *Service) Login(ctx context.Context, email, password, ip string) (*Token
 
 // registerFailure increments the failure counter and locks the account at the
 // configured threshold.
-func (s *Service) registerFailure(ctx context.Context, userID string, current int) {
-	next := current + 1
-	if next >= MaxFailedLogins {
-		until := time.Now().Add(LockDuration)
-		_, err := s.pool.Exec(ctx, `
-			UPDATE users SET failed_logins = $2, locked_until = $3, updated_at = now()
-			WHERE id = $1
-		`, userID, next, until)
-		if err == nil {
-			s.log.Warn("account locked", slog.String("user_id", userID), slog.Time("locked_until", until))
-		}
-		return
+func (s *Service) registerFailure(ctx context.Context, userID string) error {
+	var lockedUntil *time.Time
+	err := s.pool.QueryRow(ctx, `
+		WITH next AS (
+			SELECT id, CASE
+				WHEN locked_until IS NOT NULL AND locked_until <= now() THEN 1
+				ELSE failed_logins + 1
+			END AS count
+			FROM users WHERE id = $1 FOR UPDATE
+		)
+		UPDATE users u SET failed_logins = next.count,
+			locked_until = CASE WHEN next.count >= $2
+				THEN now() + ($3 * interval '1 second') ELSE NULL END,
+			updated_at = now()
+		FROM next WHERE u.id = next.id
+		RETURNING u.locked_until
+	`, userID, MaxFailedLogins, int(LockDuration.Seconds())).Scan(&lockedUntil)
+	if err != nil {
+		return err
 	}
-	_, _ = s.pool.Exec(ctx, `
-		UPDATE users SET failed_logins = $2, updated_at = now() WHERE id = $1
-	`, userID, next)
+	if lockedUntil != nil {
+		s.log.Warn("account locked", slog.String("user_id", userID), slog.Time("locked_until", *lockedUntil))
+	}
+	return nil
+}
+
+type tokenWriter interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
 
 // issuePair creates an access token and a rotating refresh token.
 func (s *Service) issuePair(ctx context.Context, u *User) (*TokenPair, error) {
+	return s.issuePairWith(ctx, s.pool, u)
+}
+
+func (s *Service) issuePairWith(ctx context.Context, writer tokenWriter, u *User) (*TokenPair, error) {
 	access, err := s.tokens.Issue(u.ID, u.Email, u.Role)
 	if err != nil {
 		return nil, apperr.Internal(err)
@@ -164,7 +182,7 @@ func (s *Service) issuePair(ctx context.Context, u *User) (*TokenPair, error) {
 
 	refresh := randToken(32)
 	expiresAt := time.Now().Add(s.refreshTTL)
-	if _, err := s.pool.Exec(ctx, `
+	if _, err := writer.Exec(ctx, `
 		INSERT INTO refresh_tokens (user_id, token_hash, expires_at)
 		VALUES ($1, $2, $3)
 	`, u.ID, hashToken(refresh), expiresAt); err != nil {
@@ -190,10 +208,10 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (*TokenPair,
 	digest := hashToken(refreshToken)
 
 	var (
-		tokenID  string
-		userID   string
-		expires  time.Time
-		revoked  *time.Time
+		tokenID string
+		userID  string
+		expires time.Time
+		revoked *time.Time
 	)
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, user_id, expires_at, revoked_at FROM refresh_tokens WHERE token_hash = $1
@@ -229,10 +247,29 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (*TokenPair,
 		return nil, apperr.Forbidden("This account is inactive")
 	}
 
-	if _, err := s.pool.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = now() WHERE id = $1`, tokenID); err != nil {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
 		return nil, apperr.Internal(err)
 	}
-	return s.issuePair(ctx, &u)
+	defer tx.Rollback(ctx)
+	result, err := tx.Exec(ctx, `
+		UPDATE refresh_tokens SET revoked_at = now()
+		WHERE id = $1 AND revoked_at IS NULL AND expires_at > now()
+	`, tokenID)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	if result.RowsAffected() == 0 {
+		return nil, apperr.Unauthorized("Refresh token has already been used or expired")
+	}
+	pair, err := s.issuePairWith(ctx, tx, &u)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, apperr.Internal(err)
+	}
+	return pair, nil
 }
 
 // Logout revokes the presented refresh token.

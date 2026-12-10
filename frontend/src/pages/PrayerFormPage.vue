@@ -387,7 +387,7 @@ onMounted(async () => {
 
 .consent-note {
   background: rgba(255, 85, 0, 0.08);
-  border-left: 3px solid $brand-orange;
+  border: 1px solid $brand-orange;
   border-radius: 8px;
   font-size: 11.5px;
   color: #b33c00;

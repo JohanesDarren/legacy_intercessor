@@ -38,7 +38,8 @@ func (h *Handler) Register(g *gin.RouterGroup) {
 }
 
 func (h *Handler) list(c *gin.Context) {
-	items, err := h.svc.List(c.Request.Context(), c.Query("service_id"), c.Query("kind"))
+	items, err := h.svc.List(c.Request.Context(), c.Query("service_id"), c.Query("kind"),
+		c.GetString(middleware.CtxUserRole) == auth.RoleViewer)
 	if err != nil {
 		response.Fail(c, err)
 		return

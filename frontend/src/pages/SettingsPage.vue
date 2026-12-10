@@ -98,10 +98,10 @@
             <q-icon name="download" size="19px" />
           </q-item-section>
           <q-item-section>
-            <q-item__label style="font-size: 13px">{{ t('settings.exportData') }}</q-item-label>
-            <q-item__label caption style="font-size: 11px">
+            <q-item-label style="font-size: 13px">{{ t('settings.exportData') }}</q-item-label>
+            <q-item-label caption style="font-size: 11px">
               {{ t('settings.exportDataHint') }}
-            </q-item__label>
+            </q-item-label>
           </q-item-section>
         </q-item>
         <q-separator />
@@ -110,9 +110,9 @@
             <q-icon name="delete_outline" size="19px" color="negative" />
           </q-item-section>
           <q-item-section>
-            <q-item__label style="font-size: 13px; color: #c10015">
+            <q-item-label style="font-size: 13px; color: #c10015">
               {{ t('settings.deleteAccount') }}
-            </q-item__label>
+            </q-item-label>
             <q-item__label caption style="font-size: 11px">
               {{ t('settings.deleteAccountHint') }}
             </q-item__label>

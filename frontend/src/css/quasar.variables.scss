@@ -1,6 +1,6 @@
 /**
  * Brand design tokens for Legacy Intercessor.
- * These mirror PRD Section 11.2. Components must never hardcode hex values.
+ * Mirrors PRD Section 11.2. Components must never hardcode hex values.
  */
 
 $brand-black: #000000;
@@ -18,11 +18,20 @@ $negative: $error-red;
 $info: #1f6feb;
 $warning: $identity-gold;
 
-// Typography: display for headings, body for everything else (PRD 11.2).
-$typography-font-family: "Inter", "Plus Jakarta Sans", -apple-system,
-  BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-$typography-font-family-display: "Jost", "Futura", "Century Gothic",
-  "Trebuchet MS", sans-serif;
+// ---------------------------------------------------------------------------
+// TYPOGRAPHY
+// Two families, used consistently across the whole app:
+//   display / serif  -> headings, numbers, brand marks  (Playfair Display)
+//   body / sans      -> labels, inputs, paragraphs      (Inter)
+// Both are self-hosted via @fontsource so the PWA works offline and the
+// exported slides render identically without a network call.
+// ---------------------------------------------------------------------------
+$font-serif: "Playfair Display", "Georgia", "Times New Roman", serif;
+$font-sans: "Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont,
+  "Segoe UI", Roboto, sans-serif;
+
+$typography-font-family: $font-sans;
+$typography-font-family-display: $font-serif;
 
 // Minimum tap target from PRD F-10.
 $touch-target: 44px;

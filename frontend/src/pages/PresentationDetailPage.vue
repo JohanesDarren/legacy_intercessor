@@ -20,6 +20,9 @@
           <div class="li-muted" style="font-size: 12px">
             {{ t('presentations.slides', { n: pres.slides.length }) }}
           </div>
+          <div v-if="auth.canManageSlides && pres.status === 'exported'" class="li-muted q-mt-xs" style="font-size: 12px">
+            {{ t('presentations.exportedLocked') }}
+          </div>
         </div>
       </div>
 
@@ -97,7 +100,7 @@
           <span class="li-eyebrow li-tabular">
             {{ t('presentations.slideOf', { n: idx + 1, total: pres.slides.length }) }}
           </span>
-          <div v-if="auth.canManageSlides" class="row q-gutter-xs">
+          <div v-if="auth.canManageSlides && pres.status === 'draft' && !exporting" class="row q-gutter-xs">
             <q-btn
               flat
               dense
@@ -326,7 +329,7 @@ onMounted(load)
 
 .export-failed {
   background: rgba(255, 85, 0, 0.1);
-  border-left: 3px solid $brand-orange;
+  border: 1px solid $brand-orange;
   border-radius: 9px;
   color: #b33c00;
 }

@@ -344,14 +344,14 @@ onMounted(load)
 
 .warning-banner {
   background: rgba(229, 173, 56, 0.14);
-  border-left: 3px solid $identity-gold;
+  border: 1px solid $identity-gold;
   border-radius: 10px;
   color: rgba(0, 0, 0, 0.82);
 }
 
 .warning-banner--critical {
   background: rgba(255, 85, 0, 0.12);
-  border-left-color: $brand-orange;
+  border-color: $brand-orange;
 }
 
 .kpi-card {

@@ -7,7 +7,7 @@ export default defineConfig((/* ctx */) => {
 
     css: ['app.scss'],
 
-    extras: ['roboto-font', 'material-icons'],
+    extras: ['material-icons'],
 
     build: {
       target: {
@@ -77,43 +77,6 @@ export default defineConfig((/* ctx */) => {
       swFilename: 'sw.js',
       manifestFilename: 'manifest.json',
       useCredentialsForManifestTag: false,
-      extendGenerateSWOptions(cfg) {
-        cfg.runtimeCaching = [
-          ...(cfg.runtimeCaching || []),
-          {
-            urlPattern: /\/api\/v1\/dashboard\/summary$/,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'dashboard-cache',
-              expiration: { maxEntries: 1, maxAgeSeconds: 60 * 60 },
-            },
-          },
-          {
-            urlPattern: /\/api\/v1\/booth-shifts\/mine$/,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'roster-cache',
-              expiration: { maxEntries: 1, maxAgeSeconds: 60 * 60 * 24 },
-            },
-          },
-        ]
-      },
-      manifest: {
-        name: 'Legacy Intercessor',
-        short_name: 'Intercessor',
-        description: 'Prayer request and praise report management for Legacy Sukawarna intercessors.',
-        display: 'standalone',
-        orientation: 'portrait',
-        background_color: '#FFFFFF',
-        theme_color: '#000000',
-        start_url: '/',
-        scope: '/',
-        icons: [
-          { src: 'icons/icon-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-          { src: 'icons/icon-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-          { src: 'icons/icon-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
-        ],
-      },
       metaVariables: {
         appleMobileWebAppCapable: 'yes',
         appleMobileWebAppStatusBarStyle: 'black',

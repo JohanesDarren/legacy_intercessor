@@ -136,7 +136,7 @@ const pageLabel = computed(() => {
   justify-content: space-between;
   gap: 2%;
   padding: 1.5% 2%;
-  border-left: 3px solid transparent;
+  border: 1px solid transparent;
   background: rgba(128, 128, 128, 0.12);
 }
 
@@ -145,7 +145,7 @@ const pageLabel = computed(() => {
 }
 
 .prev-item--urgent {
-  border-left-color: $brand-orange;
+  border-color: $brand-orange;
 }
 
 .prev-item__body {

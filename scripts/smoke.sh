@@ -5,7 +5,9 @@ set -uo pipefail
 
 BASE="${1:-http://localhost:8080/api/v1}"
 EMAIL="admin@legacy.sukawarna.id"
-PASSWORD="LegacyIntercessor#2026"
+PASSWORD="${DEFAULT_USER_PASSWORD:?Set DEFAULT_USER_PASSWORD to the local demo account password}"
+ADMIN_LOGIN=$(python -c 'import json,sys; print(json.dumps({"email":"admin@legacy.sukawarna.id","password":sys.argv[1]}))' "$PASSWORD")
+VIEWER_LOGIN=$(python -c 'import json,sys; print(json.dumps({"email":"media@legacy.sukawarna.id","password":sys.argv[1]}))' "$PASSWORD")
 
 pass() { echo "  PASS  $1"; }
 fail() { echo "  FAIL  $1"; exit 1; }
@@ -16,7 +18,7 @@ curl -sf "$BASE/health" >/dev/null && pass "health endpoint" || fail "health end
 
 step "2. Login as admin"
 LOGIN=$(curl -sf -X POST "$BASE/auth/login" -H 'Content-Type: application/json' \
-  -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}")
+  -d "$ADMIN_LOGIN")
 TOKEN=$(echo "$LOGIN" | python -c 'import sys,json; print(json.load(sys.stdin)["data"]["access_token"])')
 [ -n "$TOKEN" ] && pass "got access token" || fail "no access token"
 AUTH="Authorization: Bearer $TOKEN"
@@ -29,7 +31,7 @@ CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/auth/login" \
 
 step "4. Reject a viewer reading prayer requests (RBAC)"
 VIEWER=$(curl -sf -X POST "$BASE/auth/login" -H 'Content-Type: application/json' \
-  -d '{"email":"media@legacy.sukawarna.id","password":"LegacyIntercessor#2026"}')
+  -d "$VIEWER_LOGIN")
 VTOKEN=$(echo "$VIEWER" | python -c 'import sys,json; print(json.load(sys.stdin)["data"]["access_token"])')
 CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/prayer-requests" -H "Authorization: Bearer $VTOKEN")
 [ "$CODE" = "403" ] && pass "403 for viewer on prayer-requests" || fail "expected 403, got $CODE"
@@ -58,6 +60,8 @@ P1_ID=$(echo "$P1" | python -c 'import sys,json; print(json.load(sys.stdin)["dat
 P2=$(mk_prayer "$HEALTH_CAT" "Budi" male "Strength during chemotherapy" "Budi is in his third round of chemotherapy and asks for strength and peace." false anonymous)
 P3=$(mk_prayer "$FAMILY_CAT" "Rina" female "Restoration of marriage" "Rina asks prayer for healing and restoration in her marriage." false no)
 P4=$(mk_prayer "$FAMILY_CAT" "Anonymous" unspecified "Peace for a difficult family situation" "A member asks for peace and wisdom in a difficult family situation." false anonymous)
+P3_ID=$(echo "$P3" | python -c 'import sys,json; print(json.load(sys.stdin)["data"]["id"])')
+P4_ID=$(echo "$P4" | python -c 'import sys,json; print(json.load(sys.stdin)["data"]["id"])')
 pass "4 prayer requests created"
 
 step "8. Urgent request sorts first"
@@ -117,6 +121,12 @@ PRES_ID=$(echo "$PRES" | python -c 'import sys,json; print(json.load(sys.stdin)[
 NSLIDES=$(echo "$PRES" | python -c 'import sys,json; print(len(json.load(sys.stdin)["data"]["slides"]))')
 pass "presentation built with $NSLIDES slides"
 
+CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/presentations/$PRES_ID" -H "Authorization: Bearer $VTOKEN")
+[ "$CODE" = "403" ] && pass "viewer cannot open draft" || fail "expected 403 for draft, got $CODE"
+VISIBLE=$(curl -sf "$BASE/presentations?service_id=$SVC_ID" -H "Authorization: Bearer $VTOKEN")
+echo "$VISIBLE" | python -c 'import json,sys; assert all(p["status"] == "exported" for p in json.load(sys.stdin)["data"])' \
+  && pass "viewer list excludes drafts" || fail "viewer list contains draft"
+
 BLOCK=$(curl -s -X POST "$BASE/presentations/$PRES_ID/exports" -H "$AUTH" -H 'Content-Type: application/json' -d '{"format":"pdf"}')
 ERR=$(echo "$BLOCK" | python -c 'import sys,json; d=json.load(sys.stdin); print(d.get("error_code",""))')
 [ "$ERR" = "SUMMARY_NOT_APPROVED" ] && pass "export blocked: SUMMARY_NOT_APPROVED" || fail "expected SUMMARY_NOT_APPROVED, got '$ERR'"
@@ -142,6 +152,10 @@ for _ in $(seq 1 40); do
   [ "$STATUS" = "failed" ] && fail "export failed"
 done
 [ "$STATUS" = "done" ] && pass "PDF export completed" || fail "export timed out (status=$STATUS)"
+
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X PATCH "$BASE/presentations/$PRES_ID" \
+  -H "$AUTH" -H 'Content-Type: application/json' -d '{"slides":[]}')
+[ "$CODE" = "409" ] && pass "exported slides cannot be edited" || fail "expected 409 for exported edit, got $CODE"
 
 URL=$(echo "$JOB" | python -c 'import sys,json; print(json.load(sys.stdin)["data"].get("download_url") or "")')
 [ -n "$URL" ] && pass "download url issued" || fail "no download url"
